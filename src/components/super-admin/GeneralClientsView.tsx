@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Plus, Filter, Tag, MessageSquare, Bell, Edit2, Pin, UserPlus } from 'lucide-react';
+import { Search, Plus, Filter, Tag, MessageSquare, Bell, Edit2, Pin, UserPlus, Briefcase, Copy, ExternalLink, CheckCircle, Loader } from 'lucide-react';
 import Modal from '../Modal';
 
 const initialGeneralClients: any[] = [
@@ -62,6 +62,14 @@ export default function GeneralClientsView() {
   const [editingClientConfig, setEditingClientConfig] = useState<any>(null);
   const [editingNameId, setEditingNameId] = useState<string | null>(null);
   const [editingNameValue, setEditingNameValue] = useState('');
+  
+  // Marketing Clients State
+  const [isMarketingModalOpen, setIsMarketingModalOpen] = useState(false);
+  const [marketingSearchQuery, setMarketingSearchQuery] = useState('');
+  const [crmMarketingClients, setCrmMarketingClients] = useState<any[]>([]);
+  const [copyFeedbackId, setCopyFeedbackId] = useState<string | null>(null);
+  const [addingToClientsId, setAddingToClientsId] = useState<string | null>(null);
+  const [addedToClientsIds, setAddedToClientsIds] = useState<Set<string>>(new Set());
   
   const [isAddingClient, setIsAddingClient] = useState(false);
   const [viewingClientInfo, setViewingClientInfo] = useState<any>(null);
@@ -134,6 +142,87 @@ export default function GeneralClientsView() {
     setEditingNameId(null);
   };
 
+  const loadMarketingClients = () => {
+    const saved = localStorage.getItem('allClientsData');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const marketing = parsed.filter((c: any) => c.serviceType === 'Marketing');
+          setCrmMarketingClients(marketing);
+        }
+      } catch (e) {
+        console.error('Failed to load CRM marketing clients');
+      }
+    }
+  };
+
+  const handleOpenMarketingModal = () => {
+    loadMarketingClients();
+    
+    // Pre-calculate which marketing clients are already in the general clients list
+    const generalIds = new Set(clients.map(c => c.id));
+    const generalPhones = new Set(clients.filter(c => c.phone).map(c => c.phone));
+    
+    const addedSet = new Set<string>();
+    // Need to read from local storage to check properly as loadMarketingClients might not have updated state yet
+    const saved = localStorage.getItem('allClientsData');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const marketing = parsed.filter((c: any) => c.serviceType === 'Marketing');
+          marketing.forEach(mc => {
+             if (generalIds.has(mc.id) || (mc.whatsappNumber && generalPhones.has(mc.whatsappNumber))) {
+                addedSet.add(mc.id);
+             }
+          });
+        }
+      } catch (e) {}
+    }
+    setAddedToClientsIds(addedSet);
+    
+    setIsMarketingModalOpen(true);
+  };
+
+  const handleAddToAllClients = (marketingClient: any) => {
+    // Check if exists
+    const exists = clients.some(c => 
+      c.id === marketingClient.id || 
+      (c.phone && marketingClient.whatsappNumber && c.phone === marketingClient.whatsappNumber)
+    );
+    
+    if (exists) {
+      setAddedToClientsIds(prev => new Set(prev).add(marketingClient.id));
+      return;
+    }
+
+    setAddingToClientsId(marketingClient.id);
+    
+    setTimeout(() => {
+      const newClient = {
+        id: marketingClient.id,
+        name: marketingClient.businessName || 'Unknown',
+        company: marketingClient.businessName || 'Unknown',
+        phone: marketingClient.whatsappNumber || '',
+        tags: [marketingClient.serviceType || 'Marketing', marketingClient.status || 'Active'],
+        pinnedComment: '',
+        reminder: '',
+        lastUpdate: marketingClient.createdAt || new Date().toISOString(),
+        updateNote: 'Imported from Marketing Service',
+        info: {
+          ...marketingClient
+        }
+      };
+      
+      const updatedClients = [newClient, ...clients];
+      saveClients(updatedClients);
+      
+      setAddingToClientsId(null);
+      setAddedToClientsIds(prev => new Set(prev).add(marketingClient.id));
+    }, 600);
+  };
+
   const handleConfigSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingClientConfig) return;
@@ -199,6 +288,25 @@ export default function GeneralClientsView() {
     return nameMatch || companyMatch || tagMatch;
   });
 
+  const filteredMarketingClients = crmMarketingClients.filter(c => {
+    if (!c || typeof c !== 'object') return false;
+    const query = marketingSearchQuery.toLowerCase();
+    const nameMatch = (c.businessName || '').toLowerCase().includes(query);
+    const phoneMatch = (c.whatsappNumber || '').toLowerCase().includes(query);
+    const serviceMatch = (c.serviceType || '').toLowerCase().includes(query);
+    const bizMatch = (c.marketingBusinessType || '').toLowerCase().includes(query);
+    const tagMatch = (Array.isArray(c.tags) ? c.tags : []).some((t: any) => (typeof t === 'string' ? t : '').toLowerCase().includes(query));
+    return nameMatch || phoneMatch || serviceMatch || bizMatch || tagMatch;
+  }).sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+  const handleCopyPhone = (phone: string, id: string) => {
+    if (phone) {
+      navigator.clipboard.writeText(phone);
+      setCopyFeedbackId(id);
+      setTimeout(() => setCopyFeedbackId(null), 2000);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-200 pb-6">
@@ -217,6 +325,13 @@ export default function GeneralClientsView() {
             className="flex items-center bg-white border border-gray-300 text-gray-700 px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-gray-50 transition-colors shadow-sm"
           >
             Copy Public Link
+          </button>
+          
+          <button 
+            onClick={handleOpenMarketingModal}
+            className="flex items-center bg-white border border-gray-300 text-gray-700 px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-gray-50 transition-colors shadow-sm"
+          >
+            <Briefcase size={18} className="mr-2 text-indigo-600" /> All Marketing Clients
           </button>
           
           <button 
@@ -425,6 +540,136 @@ export default function GeneralClientsView() {
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal isOpen={isMarketingModalOpen} onClose={() => setIsMarketingModalOpen(false)} title="Marketing Service Clients" size="4xl">
+        <div className="flex flex-col gap-6 -mt-2 pb-4">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
+            <input 
+              type="text"
+              placeholder="Search by name, phone, business, tags, or service type..."
+              value={marketingSearchQuery}
+              onChange={(e) => setMarketingSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all placeholder-gray-400 font-medium text-gray-800 shadow-inner"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredMarketingClients.map(client => (
+              <div key={client.id} className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 hover:shadow-md transition-all flex flex-col group relative overflow-hidden">
+                <div className="absolute top-0 left-0 w-full h-1 bg-indigo-500"></div>
+                <div className="flex justify-between items-start mb-4">
+                  <div className="flex-1">
+                    <h3 className="text-lg font-bold text-gray-900 truncate pr-2">{client.businessName || 'Unknown Business'}</h3>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md ${client.status === 'Active' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>
+                        {client.status || 'Unknown'}
+                      </span>
+                      <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-indigo-100 text-indigo-700">
+                        {client.serviceType || 'Marketing'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 mb-5 flex-1">
+                  {client.whatsappNumber && (
+                    <div className="flex items-center text-sm font-medium text-gray-600 bg-gray-50 px-3 py-2 rounded-lg border border-gray-100">
+                      <span className="text-gray-400 w-16">Phone:</span>
+                      <span className="text-gray-900 ml-1">{client.whatsappNumber}</span>
+                    </div>
+                  )}
+                  {client.createdAt && (
+                    <div className="flex items-center text-sm font-medium text-gray-600 bg-gray-50 px-3 py-2 rounded-lg border border-gray-100">
+                      <span className="text-gray-400 w-16">Joined:</span>
+                      <span className="text-gray-900 ml-1">{new Date(client.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 mt-auto">
+                  <button 
+                    onClick={() => handleCopyPhone(client.whatsappNumber, client.id)}
+                    className={`w-full py-2 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 border ${
+                      copyFeedbackId === client.id 
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700' 
+                        : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    {copyFeedbackId === client.id ? <CheckCircle size={14} /> : <Copy size={14} />}
+                    {copyFeedbackId === client.id ? 'Copied!' : 'Copy Phone'}
+                  </button>
+                  <button 
+                    onClick={() => {
+                      if (client.whatsappNumber) {
+                        window.open(`https://wa.me/${client.whatsappNumber.replace(/[^0-9]/g, '')}`, '_blank');
+                      }
+                    }}
+                    className="w-full bg-emerald-50 border border-emerald-100 text-emerald-700 py-2 rounded-xl text-xs font-bold hover:bg-emerald-100 transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    WhatsApp
+                  </button>
+                  <button 
+                    onClick={() => {
+                      setViewingClientInfo({
+                        id: client.id,
+                        name: client.businessName,
+                        company: client.businessName,
+                        phone: client.whatsappNumber,
+                        info: client
+                      });
+                    }}
+                    className="w-full bg-indigo-50 border border-indigo-100 text-indigo-700 py-2 rounded-xl text-xs font-bold hover:bg-indigo-100 transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    View Details
+                  </button>
+                  <button 
+                    onClick={() => {
+                      window.open(`${window.location.origin}${window.location.pathname}?client-portal=${client.id}`, '_blank');
+                    }}
+                    className="w-full bg-gray-50 border border-gray-200 text-gray-700 py-2 rounded-xl text-xs font-bold hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink size={14} /> Profile
+                  </button>
+                  {(() => {
+                    const isAdded = addedToClientsIds.has(client.id);
+                    const isAdding = addingToClientsId === client.id;
+                    return (
+                      <button 
+                        onClick={() => handleAddToAllClients(client)}
+                        disabled={isAdded || isAdding}
+                        className={`w-full col-span-2 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 border mt-1 ${
+                          isAdded
+                            ? 'bg-emerald-600 text-white border-emerald-600 cursor-not-allowed shadow-sm'
+                            : isAdding
+                            ? 'bg-indigo-400 text-white border-indigo-400 cursor-wait'
+                            : 'bg-indigo-600 text-white hover:bg-indigo-700 border-indigo-600 shadow-sm hover:shadow-md'
+                        }`}
+                      >
+                        {isAdded ? (
+                          <><CheckCircle size={14} /> Added to All Clients</>
+                        ) : isAdding ? (
+                          <><Loader size={14} className="animate-spin" /> Adding...</>
+                        ) : (
+                          <><UserPlus size={14} /> Add To All Clients</>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {filteredMarketingClients.length === 0 && (
+            <div className="py-16 flex flex-col items-center justify-center text-gray-400 bg-gray-50 rounded-2xl border border-dashed border-gray-200">
+              <Briefcase size={48} className="mb-4 text-gray-300" />
+              <p className="font-medium text-lg text-gray-500">No marketing clients found</p>
+              <p className="text-sm mt-1">Try adjusting your search criteria</p>
+            </div>
+          )}
+        </div>
       </Modal>
 
       <Modal isOpen={isAddingClient} onClose={() => setIsAddingClient(false)} title="নতুন ক্লায়েন্ট যোগ করুন (Onboarding Checklist)">

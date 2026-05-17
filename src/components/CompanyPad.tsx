@@ -5,7 +5,7 @@ import jsPDF from 'jspdf';
 
 export default function CompanyPad() {
   const [selectedCompany, setSelectedCompany] = useState<'social_ads_expert' | 'social_ads_studio' | 'bikri_ai_expert'>('social_ads_expert');
-  const [content, setContent] = useState('');
+  const [pages, setPages] = useState<string[]>(['']);
   const [isDownloading, setIsDownloading] = useState(false);
   const [message, setMessage] = useState<{text: string, type: 'error' | 'success'} | null>(null);
 
@@ -17,69 +17,118 @@ export default function CompanyPad() {
     setIsDownloading(true);
     setMessage({ text: 'পিডিএফ তৈরি হচ্ছে... দয়া করে অপেক্ষা করুন।', type: 'success' });
     
-    setTimeout(() => {
-      const element = document.getElementById('company-pad-preview');
-      if (!element) {
+    setTimeout(async () => {
+      const pagesElements = document.querySelectorAll('.page-container');
+      if (pagesElements.length === 0) {
         setIsDownloading(false);
         setMessage({ text: 'পিডিএফ তৈরি করতে সমস্যা হয়েছে।', type: 'error' });
         setTimeout(() => setMessage(null), 3000);
         return;
       }
 
-      // Convert textareas to divs temporarily so they render correctly
-      const textareas = element.querySelectorAll('textarea');
-      const replacements: {textarea: HTMLTextAreaElement, div: HTMLDivElement}[] = [];
-      
-      textareas.forEach(ta => {
-        const div = document.createElement('div');
-        div.className = ta.className;
-        div.style.cssText = ta.style.cssText;
-        div.style.whiteSpace = 'pre-wrap';
-        div.style.wordBreak = 'break-word';
-        div.textContent = ta.value;
-        ta.parentNode?.insertBefore(div, ta);
-        ta.style.display = 'none';
-        replacements.push({ textarea: ta, div });
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4'
       });
       
-      toPng(element, { quality: 0.95, pixelRatio: 2 })
-        .then((dataUrl) => {
-          // Restore textareas
-          replacements.forEach(({ textarea, div }) => {
-            div.remove();
-            textarea.style.display = '';
-          });
+      const processPage = async (index: number) => {
+        if (index >= pagesElements.length) {
+          pdf.save(`${companies[selectedCompany].name.replace(/\s+/g, '_')}_Pad.pdf`);
+          setIsDownloading(false);
+          setMessage({ text: 'পিডিএফ ডাউনলোড সফল হয়েছে!', type: 'success' });
+          setTimeout(() => setMessage(null), 4000);
+          return;
+        }
 
-          const pdf = new jsPDF({
-            orientation: 'portrait',
-            unit: 'mm',
-            format: 'a4'
-          });
+        const element = pagesElements[index] as HTMLElement;
+        
+        try {
+          const dataUrl = await toPng(element, { quality: 0.95, pixelRatio: 2 });
+          
+          if (index > 0) pdf.addPage();
           
           const imgProps = pdf.getImageProperties(dataUrl);
           const pdfWidth = pdf.internal.pageSize.getWidth();
           const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
           
           pdf.addImage(dataUrl, 'PNG', 0, 0, pdfWidth, pdfHeight);
-          pdf.save(`${companies[selectedCompany].name.replace(/\s+/g, '_')}_Pad.pdf`);
           
-          setIsDownloading(false);
-          setMessage({ text: 'পিডিএফ ডাউনলোড সফল হয়েছে!', type: 'success' });
-          setTimeout(() => setMessage(null), 4000);
-        })
-        .catch((err) => {
-          // Restore textareas
-          replacements.forEach(({ textarea, div }) => {
-            div.remove();
-            textarea.style.display = '';
-          });
-
+          processPage(index + 1);
+        } catch (err) {
           console.error('oops, something went wrong!', err);
           setIsDownloading(false);
           setMessage({ text: 'পিডিএফ ডাউনলোড ব্যর্থ হয়েছে।', type: 'error' });
           setTimeout(() => setMessage(null), 4000);
-        });
+        }
+      };
+
+      processPage(0);
     }, 500);
+  };
+
+  const handleTextChange = (index: number, value: string) => {
+    setPages(prev => {
+      const newPages = [...prev];
+      newPages[index] = value;
+      return newPages;
+    });
+
+    requestAnimationFrame(() => {
+      const element = document.getElementById(`pad-page-${index}`) as HTMLTextAreaElement;
+      if (element && element.scrollHeight > element.clientHeight) {
+        let text = element.value;
+        let overflowText = '';
+        
+        while (element.scrollHeight > element.clientHeight && text.length > 0) {
+          const lastSpace = text.lastIndexOf(' ');
+          if (lastSpace === -1) {
+            overflowText = text.slice(text.length - 1) + overflowText;
+            text = text.slice(0, -1);
+          } else {
+            overflowText = text.slice(lastSpace) + overflowText;
+            text = text.slice(0, lastSpace);
+          }
+          element.value = text;
+        }
+
+        setPages(prev => {
+          const nextPages = [...prev];
+          nextPages[index] = text;
+          
+          if (index + 1 < nextPages.length) {
+            nextPages[index + 1] = overflowText.trim() + (nextPages[index + 1] ? ' ' + nextPages[index + 1] : '');
+          } else {
+            nextPages.push(overflowText.trim());
+          }
+          return nextPages;
+        });
+      } else if (element && element.value === '' && index > 0) {
+         setPages(prev => {
+            const nextPages = [...prev];
+            nextPages.splice(index, 1);
+            return nextPages;
+         });
+         const prevTextarea = document.getElementById(`pad-page-${index - 1}`) as HTMLTextAreaElement;
+         if (prevTextarea) {
+            prevTextarea.focus();
+            const len = prevTextarea.value.length;
+            prevTextarea.setSelectionRange(len, len);
+         }
+      }
+    });
+  };
+
+  const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Backspace' && e.currentTarget.selectionStart === 0 && index > 0) {
+      e.preventDefault();
+      const prevTextarea = document.getElementById(`pad-page-${index - 1}`) as HTMLTextAreaElement;
+      if (prevTextarea) {
+        prevTextarea.focus();
+        const len = prevTextarea.value.length;
+        prevTextarea.setSelectionRange(len, len);
+      }
+    }
   };
 
   const companies = {
@@ -159,50 +208,74 @@ export default function CompanyPad() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto print:overflow-visible pb-10">
-        <div id="company-pad-preview" className="max-w-[210mm] mx-auto min-h-[297mm] bg-white pt-[30mm] pb-[30mm] px-[20mm] shadow-lg print:shadow-none print:p-0 print:m-0 rounded-sm relative overflow-hidden">
-          
-          {/* Watermark */}
-          <div className="absolute inset-0 pointer-events-none flex items-center justify-center opacity-30 select-none" style={{ zIndex: 0 }}>
-            <div className="transform -rotate-45 flex flex-col items-center justify-center">
-              <Icon size={180} color={currentCompany.watermarkColor.replace('0.05', '0.2')} className="mb-8" />
-              <h1 className="text-6xl font-extrabold tracking-widest uppercase whitespace-nowrap" style={{ color: currentCompany.watermarkColor.replace('0.05', '0.2') }}>
-                {currentCompany.name}
-              </h1>
-            </div>
-          </div>
-          
-          {/* Pad Header */}
-          <div className="border-b-2 border-gray-200 pb-6 mb-8 flex flex-col items-center text-center relative z-10">
-            <div className={`mb-3 ${currentCompany.color}`}>
-              <Icon size={48} strokeWidth={1.5} />
-            </div>
-            <h1 className={`text-4xl font-extrabold tracking-tight uppercase mb-2 ${currentCompany.color}`}>
-              {currentCompany.name}
-            </h1>
-            <p className="text-gray-500 font-medium tracking-wide text-sm">{currentCompany.subtitle}</p>
-          </div>
+      <div className="flex-1 overflow-y-auto pb-10 print:overflow-visible">
+        <div className="flex flex-col gap-8 items-center pt-4 print:pt-0 print:gap-0">
+          {pages.map((pageContent, index) => (
+            <div 
+              key={index} 
+              className="page-container w-[210mm] h-[297mm] bg-white pt-[30mm] pb-[30mm] px-[20mm] shadow-lg print:shadow-none print:p-0 print:m-0 rounded-sm relative overflow-hidden flex flex-col shrink-0 print:break-after-page print:overflow-visible"
+              style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+            >
+              
+              {/* Watermark */}
+              <div className="absolute inset-0 pointer-events-none flex items-center justify-center select-none print:visible" style={{ zIndex: 0 }}>
+                <div className="transform -rotate-45 flex flex-col items-center justify-center">
+                  <Icon size={180} color={currentCompany.watermarkColor.replace('0.05', '0.2')} className="mb-8" />
+                  <h1 className="text-6xl font-extrabold tracking-widest uppercase whitespace-nowrap" style={{ color: currentCompany.watermarkColor.replace('0.05', '0.2') }}>
+                    {currentCompany.name}
+                  </h1>
+                </div>
+              </div>
+              
+              {/* Pad Header */}
+              <div className="border-b-2 border-gray-200 pb-6 mb-8 flex flex-col items-center text-center relative z-10 shrink-0">
+                <div className={`mb-3 ${currentCompany.color}`}>
+                  <Icon size={48} strokeWidth={1.5} />
+                </div>
+                <h1 className={`text-4xl font-extrabold tracking-tight uppercase mb-2 ${currentCompany.color}`}>
+                  {currentCompany.name}
+                </h1>
+                <p className="text-gray-500 font-medium tracking-wide text-sm">{currentCompany.subtitle}</p>
+              </div>
 
-          {/* Pad Body */}
-          <div className="relative flex-1 min-h-[150mm]">
-            <textarea
-              className="w-full h-full min-h-[150mm] resize-none outline-none text-gray-800 leading-relaxed font-serif text-justify bg-transparent"
-              placeholder="এখানে আপনার কন্টেন্ট লিখুন..."
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              style={{
-                lineHeight: '2',
-                backgroundImage: 'repeating-linear-gradient(transparent, transparent 31px, #f3f4f6 31px, #f3f4f6 32px)',
-                backgroundAttachment: 'local'
-              }}
-            />
-          </div>
+              {/* Pad Body */}
+              <div className="relative flex-1 min-h-0 overflow-hidden print:overflow-visible">
+                
+                {/* Print & PDF Export rendering layer */}
+                <div 
+                  className={`w-full h-full text-gray-800 leading-relaxed font-serif text-justify bg-transparent whitespace-pre-wrap break-words overflow-hidden print:overflow-visible ${isDownloading ? 'block' : 'hidden print:block'}`}
+                  style={{
+                    lineHeight: '2',
+                    backgroundImage: 'repeating-linear-gradient(transparent, transparent 31px, #f3f4f6 31px, #f3f4f6 32px)',
+                  }}
+                >
+                  {pageContent}
+                </div>
 
-          {/* Pad Footer */}
-          <div className="absolute bottom-[10mm] left-[20mm] right-[20mm] text-center border-t border-gray-200 pt-4 print:bottom-0 print:left-0 print:right-0">
-            <p className="text-xs text-gray-500 font-medium">{currentCompany.address}</p>
-          </div>
-          
+                {/* Interactive Typing Layer */}
+                <textarea
+                  id={`pad-page-${index}`}
+                  className={`w-full h-full resize-none outline-none text-gray-800 leading-relaxed font-serif text-justify bg-transparent overflow-hidden custom-scrollbar-hide print:hidden ${isDownloading ? 'hidden' : 'block'}`}
+                  placeholder={index === 0 ? "এখানে আপনার কন্টেন্ট লিখুন..." : ""}
+                  value={pageContent}
+                  onChange={(e) => handleTextChange(index, e.target.value)}
+                  onKeyDown={(e) => handleKeyDown(index, e)}
+                  style={{
+                    lineHeight: '2',
+                    backgroundImage: 'repeating-linear-gradient(transparent, transparent 31px, #f3f4f6 31px, #f3f4f6 32px)',
+                    backgroundAttachment: 'local'
+                  }}
+                />
+              </div>
+
+              {/* Pad Footer */}
+              <div className="absolute bottom-[10mm] left-[20mm] right-[20mm] text-center border-t border-gray-200 pt-4 print:bottom-0 print:left-0 print:right-0 shrink-0 bg-white">
+                <p className="text-xs text-gray-500 font-medium">{currentCompany.address}</p>
+                <p className="text-[10px] text-gray-400 mt-1">Page {index + 1} of {pages.length}</p>
+              </div>
+              
+            </div>
+          ))}
         </div>
       </div>
     </div>

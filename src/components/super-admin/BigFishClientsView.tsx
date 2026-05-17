@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Plus, Anchor, Filter, Star, Wallet, TrendingUp, Tag, MessageSquare, Bell, Edit2, Pin, Trophy } from 'lucide-react';
+import { Search, Plus, Anchor, Filter, Star, Wallet, TrendingUp, Tag, MessageSquare, Bell, Edit2, Pin, Trophy, CheckCircle, Loader } from 'lucide-react';
 import SuperAdminClientDetails from './SuperAdminClientDetails';
 import Modal from '../Modal';
 
@@ -29,6 +29,10 @@ export default function BigFishClientsView() {
   const [isTagsModalOpen, setIsTagsModalOpen] = useState(false);
   const [isCatchFishModalOpen, setIsCatchFishModalOpen] = useState(false);
   const [allGeneralClients, setAllGeneralClients] = useState<any[]>([]);
+  
+  const [catchFishSearchQuery, setCatchFishSearchQuery] = useState('');
+  const [catchingFishId, setCatchingFishId] = useState<number | string | null>(null);
+  const [caughtFishIds, setCaughtFishIds] = useState<Set<number | string>>(new Set());
 
   // Sanitize a client record to guarantee required string/number fields exist
   const sanitizeClient = (c: any): any => {
@@ -61,7 +65,7 @@ export default function BigFishClientsView() {
       }
     }
 
-    const savedAll = localStorage.getItem('allClientsData');
+    const savedAll = localStorage.getItem('generalClientsData');
     if (savedAll) {
       try {
         const parsed = JSON.parse(savedAll);
@@ -69,7 +73,7 @@ export default function BigFishClientsView() {
           setAllGeneralClients(parsed.filter((c: any) => c && typeof c === 'object'));
         }
       } catch (e) {
-        console.error('Failed to load all clients');
+        console.error('Failed to load all general clients');
       }
     }
   }, []);
@@ -135,29 +139,66 @@ export default function BigFishClientsView() {
     });
   };
 
+  const handleOpenCatchFishModal = () => {
+    const vipIds = new Set(clients.map(c => c.id));
+    const vipPhones = new Set(clients.filter(c => c.phone).map(c => c.phone));
+    const caught = new Set<number | string>();
+    
+    const savedAll = localStorage.getItem('generalClientsData');
+    if (savedAll) {
+      try {
+        const parsed = JSON.parse(savedAll);
+        if (Array.isArray(parsed)) {
+          const general = parsed.filter((c: any) => c && typeof c === 'object');
+          setAllGeneralClients(general);
+          general.forEach((gc: any) => {
+             if (vipIds.has(gc.id) || (gc.phone && vipPhones.has(gc.phone)) || (gc.name && clients.some(c => c.name?.toLowerCase() === gc.name?.toLowerCase()))) {
+                caught.add(gc.id);
+             }
+          });
+        }
+      } catch (e) {}
+    }
+    setCaughtFishIds(caught);
+    setCatchFishSearchQuery('');
+    setIsCatchFishModalOpen(true);
+  };
+
   const handleCatchFish = (generalClient: any) => {
     // Check if already exists in VIP (null-safe)
     const incomingName = (generalClient.name || '').toLowerCase();
-    if (clients.some(c => (c.name || '').toLowerCase() === incomingName || c.id === generalClient.id)) {
-      alert("This client is already a VIP!");
+    if (clients.some(c => (c.name || '').toLowerCase() === incomingName || c.id === generalClient.id || (c.phone && generalClient.phone && c.phone === generalClient.phone))) {
+      setCaughtFishIds(prev => new Set(prev).add(generalClient.id));
       return;
     }
 
-    const client = {
-      id: generalClient.id || Date.now(),
-      name: generalClient.name,
-      company: generalClient.company || 'Unknown',
-      status: 'active',
-      balance: 0,
-      totalSpent: generalClient.totalBudget || 0,
-      joinDate: generalClient.startDate || new Date().toISOString().split('T')[0],
-      tags: ['Promoted'],
-      pinnedComment: '',
-      reminder: '',
-      lastUpdate: ''
-    };
-    saveClients([...clients, client]);
-    setIsCatchFishModalOpen(false);
+    setCatchingFishId(generalClient.id);
+    
+    setTimeout(() => {
+      let spent = 0;
+      if (generalClient.info && generalClient.info.bgAd) {
+        spent = parseInt(String(generalClient.info.bgAd).replace(/[^0-9]/g, '')) || 0;
+      }
+      
+      const client = {
+        id: generalClient.id || Date.now(),
+        name: generalClient.name || 'Unknown',
+        company: generalClient.company || 'Unknown',
+        phone: generalClient.phone || '',
+        status: 'active',
+        balance: 0,
+        totalSpent: generalClient.totalBudget || spent,
+        joinDate: generalClient.startDate || new Date().toISOString().split('T')[0],
+        tags: Array.from(new Set(['Promoted', ...(generalClient.tags || [])])),
+        pinnedComment: generalClient.pinnedComment || '',
+        reminder: generalClient.reminder || '',
+        lastUpdate: new Date().toISOString()
+      };
+      
+      saveClients([client, ...clients]);
+      setCatchingFishId(null);
+      setCaughtFishIds(prev => new Set(prev).add(generalClient.id));
+    }, 600);
   };
 
   const handleMoveToHallOfFame = (id: number) => {
@@ -184,6 +225,16 @@ export default function BigFishClientsView() {
     const tagMatch = (Array.isArray(c.tags) ? c.tags : []).some((t: any) => (typeof t === 'string' ? t : '').toLowerCase().includes(searchLower));
     return matchesTab && (nameMatch || companyMatch || tagMatch);
   });
+
+  const searchCatchFishLower = catchFishSearchQuery.toLowerCase();
+  const filteredGeneralClients = allGeneralClients.filter(c => {
+    if (!c || typeof c !== 'object') return false;
+    const nameMatch = (c.name || '').toLowerCase().includes(searchCatchFishLower);
+    const companyMatch = (c.company || '').toLowerCase().includes(searchCatchFishLower);
+    const phoneMatch = (c.phone || '').toLowerCase().includes(searchCatchFishLower);
+    const tagMatch = (Array.isArray(c.tags) ? c.tags : []).some((t: any) => (typeof t === 'string' ? t : '').toLowerCase().includes(searchCatchFishLower));
+    return nameMatch || companyMatch || phoneMatch || tagMatch;
+  }).sort((a, b) => new Date(b.lastUpdate || b.createdAt || 0).getTime() - new Date(a.lastUpdate || a.createdAt || 0).getTime());
 
   return (
     <div className="space-y-6">
@@ -213,7 +264,7 @@ export default function BigFishClientsView() {
           <button onClick={() => setIsAddModalOpen(true)} className="flex items-center bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-xl text-sm font-bold hover:bg-gray-50 transition-colors">
             <Plus size={16} className="mr-2" /> Add VIP
           </button>
-          <button onClick={() => setIsCatchFishModalOpen(true)} className="flex items-center bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-700 transition-colors shadow-sm">
+          <button onClick={handleOpenCatchFishModal} className="flex items-center bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-bold hover:bg-indigo-700 transition-colors shadow-sm">
             <Anchor size={16} className="mr-2" /> Catch New Fish
           </button>
         </div>
@@ -526,38 +577,96 @@ export default function BigFishClientsView() {
         </form>
       </Modal>
 
-      <Modal isOpen={isCatchFishModalOpen} onClose={() => setIsCatchFishModalOpen(false)} title="Catch New Fish (Promote to VIP)">
-        <div className="space-y-4">
-          <p className="text-sm text-gray-600 mb-4">Select a client from your general pool to promote them to the Big Fish (VIP) program.</p>
-          <div className="max-h-96 overflow-y-auto space-y-2 pr-2">
-            {allGeneralClients.length === 0 ? (
-              <p className="text-gray-500 text-center py-4">No general clients found.</p>
-            ) : (
-              allGeneralClients.map(client => (
-                <div key={client.id} className="flex justify-between items-center p-4 bg-gray-50 rounded-xl border border-gray-100 hover:border-indigo-200 hover:shadow-sm transition-all">
-                  <div>
-                    <h4 className="font-bold text-gray-900">{client.name}</h4>
-                    <p className="text-xs text-gray-500">{client.company || 'No Company'}</p>
+      <Modal isOpen={isCatchFishModalOpen} onClose={() => setIsCatchFishModalOpen(false)} title="Catch New Fish (Promote to VIP)" size="4xl">
+        <div className="flex flex-col gap-6 -mt-2 pb-4">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
+            <input 
+              type="text"
+              placeholder="Search general clients by name, company, phone, or tags..."
+              value={catchFishSearchQuery}
+              onChange={(e) => setCatchFishSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition-all placeholder-gray-400 font-medium text-gray-800 shadow-inner"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar">
+            {filteredGeneralClients.map(client => (
+              <div key={client.id} className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 hover:shadow-md transition-all flex flex-col group relative overflow-hidden">
+                <div className="absolute top-0 left-0 w-full h-1 bg-indigo-500"></div>
+                <div className="flex justify-between items-start mb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-gradient-to-br from-indigo-100 to-blue-100 border border-indigo-200 rounded-xl flex items-center justify-center text-sm font-black text-indigo-700 shadow-sm shrink-0">
+                      {(client.name || '?').charAt(0)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-base font-bold text-gray-900 truncate pr-2">{client.name || 'Unknown Client'}</h3>
+                      <p className="text-xs text-gray-500 truncate">{client.company || 'No Company'}</p>
+                    </div>
                   </div>
-                  <button 
-                    onClick={() => handleCatchFish(client)}
-                    className="px-4 py-2 bg-indigo-100 text-indigo-700 hover:bg-indigo-600 hover:text-white rounded-lg text-sm font-bold transition-colors shadow-sm flex items-center"
-                  >
-                    <Anchor size={14} className="mr-2" /> Hook
-                  </button>
                 </div>
-              ))
-            )}
+
+                <div className="space-y-2 mb-4 flex-1">
+                  {client.phone && (
+                    <div className="flex items-center text-sm font-medium text-gray-600 bg-gray-50 px-3 py-2 rounded-lg border border-gray-100">
+                      <span className="text-gray-400 w-12">Phone:</span>
+                      <span className="text-gray-900 ml-1">{client.phone}</span>
+                    </div>
+                  )}
+                  {client.tags && client.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {client.tags.slice(0, 3).map((tag: string, i: number) => (
+                        <span key={i} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700">
+                          {tag}
+                        </span>
+                      ))}
+                      {client.tags.length > 3 && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-gray-100 text-gray-600">
+                          +{client.tags.length - 3} more
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-auto pt-2">
+                  {(() => {
+                    const isCaught = caughtFishIds.has(client.id);
+                    const isCatching = catchingFishId === client.id;
+                    return (
+                      <button 
+                        onClick={() => handleCatchFish(client)}
+                        disabled={isCaught || isCatching}
+                        className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 border ${
+                          isCaught
+                            ? 'bg-emerald-600 text-white border-emerald-600 cursor-not-allowed shadow-sm'
+                            : isCatching
+                            ? 'bg-indigo-400 text-white border-indigo-400 cursor-wait'
+                            : 'bg-indigo-600 text-white hover:bg-indigo-700 border-indigo-600 shadow-sm hover:shadow-md'
+                        }`}
+                      >
+                        {isCaught ? (
+                          <><CheckCircle size={16} /> Added To Big Fish</>
+                        ) : isCatching ? (
+                          <><Loader size={16} className="animate-spin" /> Adding...</>
+                        ) : (
+                          <><Anchor size={16} /> Add To Big Fish</>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="flex justify-end pt-4 border-t border-gray-100">
-            <button 
-              type="button" 
-              onClick={() => setIsCatchFishModalOpen(false)} 
-              className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors"
-            >
-              Close
-            </button>
-          </div>
+          
+          {filteredGeneralClients.length === 0 && (
+            <div className="py-16 flex flex-col items-center justify-center text-gray-400 bg-gray-50 rounded-2xl border border-dashed border-gray-200">
+              <Anchor size={48} className="mb-4 text-gray-300" />
+              <p className="font-medium text-lg text-gray-500">No general clients found</p>
+              <p className="text-sm mt-1">Try adjusting your search criteria</p>
+            </div>
+          )}
         </div>
       </Modal>
     </div>
