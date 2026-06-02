@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, DollarSign, Plus, Minus, FileText, CheckCircle2, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
+import { Users, DollarSign, Plus, Minus, FileText, CheckCircle2, ChevronDown, ChevronUp, Calendar, Edit2, Trash2, AlertTriangle, X } from 'lucide-react';
 
 interface Transaction {
   id: number;
@@ -31,6 +31,8 @@ export default function EmployeeSalaryView() {
   const [actionDate, setActionDate] = useState(new Date().toISOString().split('T')[0]);
   const [newEmployee, setNewEmployee] = useState({ name: '', role: '', baseSalary: '' });
   const [expandedEmpId, setExpandedEmpId] = useState<number | null>(null);
+  const [editingEmployee, setEditingEmployee] = useState<{ id: number; name: string; role: string; baseSalary: string } | null>(null);
+  const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(null);
 
   // Load from localStorage on mount
   useEffect(() => {
@@ -115,6 +117,39 @@ export default function EmployeeSalaryView() {
     setAmount('');
     setNote('');
     setActionDate(new Date().toISOString().split('T')[0]);
+  };
+
+  // ── Edit Employee ──
+  const handleEditSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEmployee || !editingEmployee.name || !editingEmployee.role || !editingEmployee.baseSalary) return;
+    const newSalary = Number(editingEmployee.baseSalary);
+    saveEmployees(employees.map(emp => {
+      if (emp.id === editingEmployee.id) {
+        const salaryDiff = newSalary - emp.baseSalary;
+        return {
+          ...emp,
+          name: editingEmployee.name,
+          role: editingEmployee.role,
+          baseSalary: newSalary,
+          currentDue: emp.currentDue + salaryDiff,
+        };
+      }
+      return emp;
+    }));
+    setEditingEmployee(null);
+  };
+
+  // ── Delete Employee ──
+  const handleDeleteConfirm = () => {
+    if (!deletingEmployee) return;
+    saveEmployees(employees.filter(emp => emp.id !== deletingEmployee.id));
+    if (selectedEmployee?.id === deletingEmployee.id) {
+      setSelectedEmployee(null);
+      setActionType(null);
+    }
+    if (expandedEmpId === deletingEmployee.id) setExpandedEmpId(null);
+    setDeletingEmployee(null);
   };
 
   const totalPayroll = employees.reduce((acc, emp) => acc + emp.baseSalary, 0);
@@ -203,18 +238,30 @@ export default function EmployeeSalaryView() {
                       )}
                     </td>
                     <td className="p-3 text-center">
-                      <div className="flex justify-center gap-2">
+                      <div className="flex justify-center gap-1.5 flex-wrap">
                          <button 
                             onClick={() => { setSelectedEmployee(emp); setActionType('advance'); }}
-                            className="px-3 py-1 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-bold transition-colors"
+                            className="px-2.5 py-1 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-bold transition-colors"
                          >
                            Give Advance
                          </button>
                          <button 
                             onClick={() => { setSelectedEmployee(emp); setActionType('pay'); }}
-                            className="px-3 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-bold transition-colors"
+                            className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-bold transition-colors"
                          >
                            Pay Salary
+                         </button>
+                         <button 
+                            onClick={() => setEditingEmployee({ id: emp.id, name: emp.name, role: emp.role, baseSalary: String(emp.baseSalary) })}
+                            className="px-2.5 py-1 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-bold transition-colors flex items-center gap-1"
+                         >
+                           <Edit2 size={12} /> Edit
+                         </button>
+                         <button 
+                            onClick={() => setDeletingEmployee(emp)}
+                            className="px-2.5 py-1 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg text-xs font-bold transition-colors flex items-center gap-1"
+                         >
+                           <Trash2 size={12} /> Delete
                          </button>
                       </div>
                     </td>
@@ -388,6 +435,76 @@ export default function EmployeeSalaryView() {
           )}
         </div>
       </div>
+
+      {/* ── Edit Employee Modal ── */}
+      {editingEmployee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md relative animate-in">
+            <div className="flex items-center justify-between p-5 border-b border-gray-100">
+              <h3 className="text-lg font-extrabold text-gray-800 flex items-center">
+                <Edit2 className="mr-2 text-indigo-600" size={18} /> Edit Employee
+              </h3>
+              <button onClick={() => setEditingEmployee(null)} className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-gray-600 transition-colors">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleEditSave} className="p-5 space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-gray-700 mb-1">Employee Name</label>
+                <input type="text" required value={editingEmployee.name}
+                  onChange={e => setEditingEmployee({...editingEmployee, name: e.target.value})}
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-200 focus:border-indigo-500 outline-none" />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-gray-700 mb-1">Role / Designation</label>
+                <input type="text" required value={editingEmployee.role}
+                  onChange={e => setEditingEmployee({...editingEmployee, role: e.target.value})}
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-200 focus:border-indigo-500 outline-none" />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-gray-700 mb-1">Base Salary (৳)</label>
+                <input type="number" required value={editingEmployee.baseSalary}
+                  onChange={e => setEditingEmployee({...editingEmployee, baseSalary: e.target.value})}
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-200 focus:border-indigo-500 outline-none font-bold text-lg" />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button type="submit" className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 px-4 rounded-xl transition-colors flex justify-center items-center">
+                  <CheckCircle2 size={16} className="mr-2" /> Save Changes
+                </button>
+                <button type="button" onClick={() => setEditingEmployee(null)} className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Delete Confirmation Modal ── */}
+      {deletingEmployee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm relative">
+            <div className="p-6 text-center">
+              <div className="mx-auto w-14 h-14 rounded-full bg-red-50 flex items-center justify-center mb-4">
+                <AlertTriangle className="text-red-500" size={28} />
+              </div>
+              <h3 className="text-lg font-extrabold text-gray-900 mb-2">Delete Employee?</h3>
+              <p className="text-sm text-gray-500 mb-1">Are you sure you want to delete</p>
+              <p className="text-sm font-bold text-gray-800 mb-1">{deletingEmployee.name}</p>
+              <p className="text-xs text-gray-400">({deletingEmployee.role})</p>
+              <p className="text-xs text-red-500 mt-3 font-medium">This action cannot be undone.</p>
+            </div>
+            <div className="flex gap-3 p-5 border-t border-gray-100">
+              <button onClick={() => setDeletingEmployee(null)} className="flex-1 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors">
+                Cancel
+              </button>
+              <button onClick={handleDeleteConfirm} className="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl transition-colors flex justify-center items-center">
+                <Trash2 size={15} className="mr-2" /> Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

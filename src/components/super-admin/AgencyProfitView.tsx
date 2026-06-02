@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
-import { DollarSign, Plus, Save, TrendingUp, MinusCircle, Trash2 } from 'lucide-react';
+import { DollarSign, Plus, Save, TrendingUp, MinusCircle, Trash2, Search, Calendar, Filter } from 'lucide-react';
 
 const EXPENSES_KEY = 'sa_office_expenses';
 const RATES_KEY = 'sa_usd_rates';
@@ -41,6 +41,67 @@ export default function AgencyProfitView() {
     chargeRate: 145
   });
   const [isEditingRates, setIsEditingRates] = useState(false);
+
+  // ── Expense Filters ──
+  const now = new Date();
+  const [expMonth, setExpMonth] = useState(now.getMonth()); // 0-11
+  const [expYear, setExpYear] = useState(now.getFullYear());
+  const [expSearch, setExpSearch] = useState('');
+  const [expDateFrom, setExpDateFrom] = useState('');
+  const [expDateTo, setExpDateTo] = useState('');
+
+  const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+  // Available years from expense data
+  const availableYears = useMemo(() => {
+    const years = new Set<number>();
+    years.add(now.getFullYear());
+    officeExpenses.forEach(e => {
+      const y = new Date(e.date).getFullYear();
+      if (!isNaN(y)) years.add(y);
+    });
+    return Array.from(years).sort((a, b) => b - a);
+  }, [officeExpenses]);
+
+  // Filtered expenses
+  const filteredExpenses = useMemo(() => {
+    return officeExpenses.filter(exp => {
+      const d = new Date(exp.date);
+      // Date range filter takes priority if both set
+      if (expDateFrom && expDateTo) {
+        const from = new Date(expDateFrom);
+        const to = new Date(expDateTo);
+        if (d < from || d > to) return false;
+      } else {
+        // Month/year filter
+        if (d.getMonth() !== expMonth || d.getFullYear() !== expYear) return false;
+      }
+      // Search filter
+      if (expSearch.trim()) {
+        return exp.description.toLowerCase().includes(expSearch.trim().toLowerCase());
+      }
+      return true;
+    });
+  }, [officeExpenses, expMonth, expYear, expSearch, expDateFrom, expDateTo]);
+
+  const filteredExpenseTotal = useMemo(() => filteredExpenses.reduce((s, e) => s + e.amount, 0), [filteredExpenses]);
+
+  // Group filtered expenses by month for display
+  const groupedExpenses = useMemo(() => {
+    const groups: Record<string, Expense[]> = {};
+    filteredExpenses.forEach(exp => {
+      const d = new Date(exp.date);
+      const key = `${d.getFullYear()}-${String(d.getMonth()).padStart(2, '0')}`;
+      const label = `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+      if (!groups[label]) groups[label] = [];
+      groups[label].push(exp);
+    });
+    return groups;
+  }, [filteredExpenses]);
+
+  const filterLabel = (expDateFrom && expDateTo)
+    ? `${expDateFrom} → ${expDateTo}`
+    : `${MONTH_NAMES[expMonth]} ${expYear}`;
 
   // Load all data from localStorage on mount
   useEffect(() => {
@@ -342,19 +403,88 @@ export default function AgencyProfitView() {
         </div>
       </div>
 
-      {/* Office Expenses Section */}
+      {/* ════════ Office Expenses – Month-wise Management ════════ */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="p-6 border-b border-gray-100 flex items-center justify-between">
+
+        {/* Header */}
+        <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <h3 className="text-lg font-extrabold text-gray-800 flex items-center">
             <MinusCircle className="mr-2 text-red-500" /> Office Expenses
           </h3>
-          <span className="bg-red-50 text-red-600 font-bold px-3 py-1 rounded-full text-sm">
-            Total: ৳{totalOfficeExpense.toLocaleString()}
-          </span>
+          <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">All-time Total: ৳{totalOfficeExpense.toLocaleString()}</span>
         </div>
-        
+
+        {/* ── Filter Bar ── */}
+        <div className="px-6 py-4 bg-gray-50/60 border-b border-gray-100">
+          <div className="flex flex-col lg:flex-row lg:items-end gap-4">
+            {/* Month */}
+            <div className="flex-1 min-w-[140px]">
+              <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Month</label>
+              <select
+                value={expMonth}
+                onChange={e => { setExpMonth(Number(e.target.value)); setExpDateFrom(''); setExpDateTo(''); }}
+                className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-sm font-semibold text-gray-700 focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none appearance-none"
+              >
+                {MONTH_NAMES.map((m, i) => <option key={i} value={i}>{m}</option>)}
+              </select>
+            </div>
+            {/* Year */}
+            <div className="min-w-[110px]">
+              <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Year</label>
+              <select
+                value={expYear}
+                onChange={e => { setExpYear(Number(e.target.value)); setExpDateFrom(''); setExpDateTo(''); }}
+                className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-sm font-semibold text-gray-700 focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none appearance-none"
+              >
+                {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
+            {/* Date Range */}
+            <div className="flex items-end gap-2 flex-1 min-w-[260px]">
+              <div className="flex-1">
+                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">From</label>
+                <input type="date" value={expDateFrom} onChange={e => setExpDateFrom(e.target.value)} className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-sm text-gray-700 focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
+              </div>
+              <div className="flex-1">
+                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">To</label>
+                <input type="date" value={expDateTo} onChange={e => setExpDateTo(e.target.value)} className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl text-sm text-gray-700 focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none" />
+              </div>
+              {(expDateFrom || expDateTo) && (
+                <button onClick={() => { setExpDateFrom(''); setExpDateTo(''); }} className="px-3 py-2 text-xs font-bold text-gray-500 hover:text-red-500 bg-white border border-gray-200 rounded-xl transition-colors whitespace-nowrap">Clear</button>
+              )}
+            </div>
+            {/* Search */}
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Search</label>
+              <div className="relative">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="e.g. internet, rent..."
+                  value={expSearch}
+                  onChange={e => setExpSearch(e.target.value)}
+                  className="w-full pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-xl text-sm text-gray-700 focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Summary Card ── */}
+        <div className="px-6 pt-5 pb-2">
+          <div className="bg-gradient-to-r from-red-50 to-orange-50 border border-red-100 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-red-400 uppercase tracking-widest mb-1">Total Expense ({filterLabel})</p>
+              <p className="text-3xl font-black text-red-600">৳{filteredExpenseTotal.toLocaleString()}</p>
+            </div>
+            <div className="flex items-center gap-4 text-sm text-gray-500">
+              <span className="flex items-center gap-1"><Calendar size={14} className="text-red-400" /> {filteredExpenses.length} entries</span>
+            </div>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-gray-100">
-          {/* Add Expense Form */}
+          {/* Add Expense Form — UNCHANGED */}
           <div className="p-6 bg-gray-50/50">
             <h4 className="text-sm font-bold text-gray-700 mb-4">Add New Expense</h4>
             <form onSubmit={handleAddExpense} className="space-y-4">
@@ -399,44 +529,53 @@ export default function AgencyProfitView() {
             </form>
           </div>
 
-          {/* Expense List */}
+          {/* ── Grouped Expense List ── */}
           <div className="lg:col-span-2">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-white border-b border-gray-100 text-[11px] font-bold text-gray-400 uppercase tracking-wider">
-                    <th className="p-4 w-32">Date</th>
-                    <th className="p-4">Description</th>
-                    <th className="p-4 text-right w-32">Amount</th>
-                    <th className="p-4 text-right w-20">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {officeExpenses.map(expense => (
-                    <tr key={expense.id} className="hover:bg-gray-50/50 transition-colors">
-                      <td className="p-4 text-sm font-medium text-gray-500">{expense.date}</td>
-                      <td className="p-4 text-sm font-bold text-gray-800">{expense.description}</td>
-                      <td className="p-4 text-sm font-black text-red-600 text-right">৳{expense.amount.toLocaleString()}</td>
-                      <td className="p-4 text-right">
-                        <button 
-                          onClick={() => handleDeleteExpense(expense.id)}
-                          className="text-gray-400 hover:text-red-500 transition-colors"
-                          title="Delete Expense"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {officeExpenses.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="p-8 text-center text-gray-400 font-medium">
-                        No expenses recorded yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+            <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+              {Object.keys(groupedExpenses).length === 0 ? (
+                <div className="p-12 text-center text-gray-400 font-medium">
+                  <Filter size={32} className="mx-auto mb-3 text-gray-300" />
+                  No expenses found for {filterLabel}.
+                </div>
+              ) : (
+                Object.entries(groupedExpenses).map(([monthLabel, exps]) => (
+                  <div key={monthLabel}>
+                    {/* Month group header */}
+                    <div className="sticky top-0 z-10 bg-indigo-50/90 backdrop-blur px-5 py-2.5 border-b border-indigo-100 flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-indigo-700 uppercase tracking-widest flex items-center gap-1.5"><Calendar size={13} /> {monthLabel}</span>
+                      <span className="text-xs font-bold text-indigo-500">৳{exps.reduce((s, e) => s + e.amount, 0).toLocaleString()}</span>
+                    </div>
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="text-[10px] font-bold text-gray-400 uppercase tracking-wider border-b border-gray-100">
+                          <th className="px-5 py-2.5 w-28">Date</th>
+                          <th className="px-5 py-2.5">Description</th>
+                          <th className="px-5 py-2.5 text-right w-28">Amount</th>
+                          <th className="px-5 py-2.5 text-right w-16"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-50">
+                        {exps.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(expense => (
+                          <tr key={expense.id} className="hover:bg-gray-50/50 transition-colors group">
+                            <td className="px-5 py-3 text-sm font-medium text-gray-500">{expense.date}</td>
+                            <td className="px-5 py-3 text-sm font-bold text-gray-800">{expense.description}</td>
+                            <td className="px-5 py-3 text-sm font-black text-red-600 text-right">৳{expense.amount.toLocaleString()}</td>
+                            <td className="px-5 py-3 text-right">
+                              <button 
+                                onClick={() => handleDeleteExpense(expense.id)}
+                                className="text-gray-300 group-hover:text-gray-400 hover:!text-red-500 transition-colors"
+                                title="Delete Expense"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

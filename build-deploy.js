@@ -30,6 +30,47 @@ try {
   console.log('⚙️ Copying Backend PHP files...');
   fs.cpSync(path.join(__dirname, 'backend'), path.join(deployDir, 'backend'), { recursive: true });
 
+  // ৫. VPS/CyberPanel এর জন্য রাউটার (index.php) তৈরি করা
+  console.log('🔧 Creating index.php router for Nginx/LiteSpeed compatibility...');
+  const indexPhpContent = `<?php
+$request = $_SERVER['REQUEST_URI'];
+if (strpos($request, '/backend/') === 0) {
+    $_SERVER['SCRIPT_NAME'] = '/backend/api/index.php';
+    chdir(__DIR__ . '/backend/api');
+    require_once 'index.php';
+    exit;
+}
+$indexFile = __DIR__ . '/index.html';
+if (file_exists($indexFile)) {
+    header('Content-Type: text/html');
+    readfile($indexFile);
+    exit;
+}
+header("HTTP/1.0 404 Not Found");
+echo "404 Not Found";
+?>`;
+  fs.writeFileSync(path.join(deployDir, 'index.php'), indexPhpContent);
+
+  // ৬. পারমিশন ফিক্সার (fix_perms.php) তৈরি করা
+  console.log('🛡️ Creating fix_perms.php script...');
+  const fixPermsContent = `<?php
+function fix_perms($dir) {
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir));
+    $count = 0;
+    foreach ($iterator as $item) {
+        if ($item->isDir()) {
+            @chmod($item->getPathname(), 0755);
+        } else {
+            @chmod($item->getPathname(), 0644);
+        }
+        $count++;
+    }
+    return $count;
+}
+echo "Fixed permissions for " . fix_perms(__DIR__) . " items.";
+?>`;
+  fs.writeFileSync(path.join(deployDir, 'fix_perms.php'), fixPermsContent);
+
   console.log('\n✅ ===========================================');
   console.log('🎉 BUILD SUCCESSFUL! 🎉');
   console.log('=============================================');
